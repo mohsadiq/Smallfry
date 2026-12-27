@@ -26,5 +26,3 @@ No rentals yet.
 **Broke:** the first commit carried a `Co-authored-by: Copilot` trailer, so GitHub listed Copilot as a contributor. Fixed by amending the commit to a plain "Initial commit" and force-pushing (`151c659` → `89ddaa2`).
 
 **Next:** Step 0.4, look inside SmolLM2-135M.
-
-**Time:** (fill in)
