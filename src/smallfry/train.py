@@ -129,7 +129,8 @@ def pick_device(name: str) -> torch.device:
 def evaluate(model: nn.Module, loader: ShardLoader, max_tokens: int | None = None) -> float:
     """Mean loss over the loader's first max_tokens tokens, or over all of them for None.
 
-    Always starts from the beginning, so every evaluation of a run scores the same tokens.
+    Scores whole batches only, so up to one batch's worth at the end is left out. Always starts
+    from the beginning, so every evaluation of a run scores the same tokens.
     """
     tokens_per_batch = loader.batch_size * loader.seq_len
     n_batches = (loader.total_tokens - 1) // tokens_per_batch
@@ -300,8 +301,8 @@ def train(cfg: TrainConfig) -> None:
     }
     (out_dir / "final.json").write_text(json.dumps(final, indent=2) + "\n")
     print(
-        f"Done: held-out loss {final['heldout_loss']:.4f} on all {heldout.total_tokens:,} "
-        f"held-out tokens, after {final['hours']:.2f} hours",
+        f"Done: held-out loss {final['heldout_loss']:.4f} over every whole batch of the "
+        f"{heldout.total_tokens:,} held-out tokens, after {final['hours']:.2f} hours",
         flush=True,
     )
 
