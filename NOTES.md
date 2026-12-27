@@ -222,3 +222,25 @@ LlamaConfig {
 - `uv run pytest -m "not slow"` shows 13 passed, in 3.4 seconds.
 
 **Next:** Step 2.4, data.
+
+## 2026-12-27 · Week 2, step 2.4
+
+**Goal:** turn text into token shards, and read training batches from them.
+
+**Did:**
+
+- Copied the guide's four data tests into `tests/test_data.py`. They failed first with an import error.
+- Wrote `encode_documents`, `split_of` and `ShardLoader` in `src/smallfry/data.py`. The loader finds where a batch starts with a binary search over the shards' starting positions, so a batch can span any number of shards. Over five tiny shards, every starting position gives the same tokens as one concatenated array, including batches that cross four shard boundaries.
+- Wrote `scripts/prepare_data.py`, with two differences from the guide's outline. Documents wait in memory as `uint16` arrays, not lists of Python ints: 2 bytes a token instead of about 36, so a 100M-token FineWeb-Edu shard in week 3 needs 200 MB instead of 3.6 GB. And `heldout.jsonl` is written in the same shuffled order as the held-out tokens. The script refuses to write into a folder that already holds shards, because the loader would read any leftovers as part of the new data.
+- Prepared TinyStories, then decoded 300 tokens from the middle of `train_002.bin` and read them: whole stories, separated by `<|endoftext|>`.
+
+**Numbers:**
+
+- 50,000,007 train tokens in 5 shards and 200,113 held-out tokens in 1: 97 MB from 262,000 stories, in 26 seconds. That's 221 tokens a story, and the largest token id is 49,150.
+- The held-out target sets how much is read. At 1 document in 300, 200K held-out tokens takes about 262,000 stories, while 50M train tokens needs only 226,497.
+- No held-out story appears in training: hashing each document's tokens, the two sets don't overlap. TinyStories repeats itself, though: 4,084 training stories are copies of others.
+- `heldout.jsonl`, tokenized again, gives exactly `heldout_000.bin`.
+
+**Broke:** the first full run crashed after 2 shards with an `IndexError` inside Transformers. One batch of 1,000 stories held no held-out story, which happens to about 1 batch in 30 ((299/300)^1000 = 3.5%), and the tokenizer can't take an empty list. `encode_documents([])` now returns `[]`, and a new test in `tests/test_data.py` checks it.
+
+**Next:** Step 2.5, the training loop.
