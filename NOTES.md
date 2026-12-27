@@ -127,3 +127,24 @@ LlamaConfig {
 **Numbers:** `uv run pytest tests/test_layers.py -v` shows 3 passed, in 1.75 seconds.
 
 **Next:** Week 1, Step 1.1, rotary position embeddings (RoPE).
+
+## 2026-12-27 · Week 1, steps 1.1–1.4
+
+**Goal:** write the model: RoPE, attention, the MLP, and the blocks that make the whole network.
+
+**Did:**
+
+- Added the guide's four RoPE tests to `tests/test_layers.py`, and created `tests/test_causal.py`, before writing the code they test. Both failed first with import errors.
+- Wrote `rope_cos_sin` and `apply_rope` in the rotate-half layout. Over 2,048 positions, the cosines, sines and rotated queries and keys are bit-identical to Hugging Face's `LlamaRotaryEmbedding` and `apply_rotary_pos_emb`. `apply_rope` casts the cosines and sines to the input's dtype, as Hugging Face does, so bf16 queries and keys will stay bf16 in week 3.
+- Wrote `Attention` with Hugging Face's names, using `F.scaled_dot_product_attention(..., is_causal=True, enable_gqa=True)`. Given the same weights, its output is bit-identical to `LlamaAttention` with SDPA, and within 2.1e-7 of the eager version.
+- Found that `enable_gqa` works on MPS in PyTorch 2.16, within 2.4e-7 of the CPU, so the `repeat_interleave` fallback isn't needed.
+- Wrote the SwiGLU `MLP`. It's bit-identical to `LlamaMLP`.
+- Wrote `Block` and `Smallfry`. RoPE's tables are non-persistent buffers, every `nn.Linear` and `nn.Embedding` weight starts from a normal distribution with standard deviation `init_std`, and the output layer is `x @ embed_tokens.weight.T`. A sequence longer than `max_seq_len` raises a clear error instead of a broadcasting one.
+
+**Numbers:**
+
+- `Smallfry(ModelConfig.smollm2_135m())` has 134,515,008 parameters, the same as SmolLM2-135M. Its state dict has 272 tensors, named as Hugging Face's without `model.` and `lm_head.weight`.
+- At initialisation, the logits' standard deviation is 1.000, and the loss on random tokens is 11.357, against ln 49,152 + ½ = 11.303. Step 2.1's check should pass.
+- `uv run pytest tests/test_layers.py tests/test_causal.py -v` shows 9 passed, in 1.91 seconds.
+
+**Next:** Step 1.5, load SmolLM2's weights.
