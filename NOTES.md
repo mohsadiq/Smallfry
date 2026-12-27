@@ -148,3 +148,38 @@ LlamaConfig {
 - `uv run pytest tests/test_layers.py tests/test_causal.py -v` shows 9 passed, in 1.91 seconds.
 
 **Next:** Step 1.5, load SmolLM2's weights.
+
+## 2026-12-27 · Week 1, steps 1.5–1.7
+
+**Goal:** load SmolLM2-135M's weights into Smallfry, generate text, and prove the outputs match Hugging Face's.
+
+**Did:**
+
+- Wrote `load_from_hf` in `src/smallfry/convert.py`. It builds a `ModelConfig` from the Hugging Face config, strips `model.` from each name, drops `lm_head.weight` and loads with `strict=True`. It refuses untied embeddings and scaled RoPE, which would otherwise load without errors and give wrong outputs.
+- Wrote `generate` in `src/smallfry/generate.py`: greedy when `temperature=0`, otherwise temperature and optional top-k sampling. It always adds exactly `max_new_tokens`, and feeds in only the last `max_seq_len` tokens. Checked that `top_k=1` gives the greedy tokens, and that `top_k=5` only ever picks one of the 5 best.
+- Copied the guide's correctness test into `tests/test_parity.py`. All 3 tests passed on the first run.
+- Traced why the logits stop being bit-identical beyond 64 tokens. Forward hooks put the first difference in layer 0's attention, where the queries and keys going into SDPA differed but the values didn't. The cause is the RoPE tables: ours are computed once for all 8,192 positions and sliced, Hugging Face's for just the positions in each call. For 512 positions, 371 of the 65,536 entries differ, by up to 1.2e-7. Tables computed for the same length are identical, and so are all of them with one thread, so it comes from how PyTorch splits a big `cos` and `sin` across threads. It's rounding, not a bug.
+
+**Numbers:**
+
+- Loading SmolLM2-135M takes 2.3 seconds, and all 272 tensors equal Hugging Face's. `uv run pytest tests/test_parity.py -v` shows 3 passed, in 6.3 seconds.
+- On the test's 2 × 64 tokens, the logits are bit-identical to Hugging Face's default (SDPA) attention. Hugging Face's own eager and SDPA attention differ by 6.3e-5, and so do ours and eager.
+- Over a full 2,048-token context, the largest difference is 7.8e-5, from the RoPE rounding above.
+- On MPS, ours matches Hugging Face to 6.8e-5, but differs from the CPU by 2.3e-4. The 1e-4 tolerance only makes sense with both models on the same device.
+- The greedy continuation, identical to Hugging Face's for all 50 tokens: "Gravity is the force that holds the Earth and the Moon together. The Moon is a satellite of the Earth. It is a rocky body that orbits the Earth. The Moon is the only natural satellite of the Earth. The Moon is the only".
+
+**Broke:** nothing on the first run. To check that the test would have caught the usual bugs, I broke the model on purpose, one bug at a time, with a throwaway script:
+
+| Bug | Largest logit difference | Greedy continuation | First new tokens |
+| --- | --- | --- | --- |
+| Interleaved RoPE | 15 | Differs from token 1 | "a force that is the force that keeps the the earth in" |
+| `rope_theta` 10,000 instead of 100,000 | 7.0 | Differs from token 3 | "the force of attraction between two objects. It is the force that" |
+| `repeat` instead of `repeat_interleave` | 46 | Differs from token 1 | Gibberish |
+| No causal mask | 41 | Differs from token 1 | "is {:...} is {:...} is {:...}" |
+| RMSNorm without the fp32 upcast | 0 | Identical | The same as the correct model |
+
+- The wrong `rope_theta` is the sneakiest: the text stays fluent and plausible, and only comparing logits gives it away.
+- Interleaved RoPE passes all four RoPE unit tests. Only this test tells the layouts apart.
+- An fp32 test can't see RMSNorm's precision bug at all. Step 0.6's bf16 comparison is what covers it.
+
+**Next:** Step 1.8, export to Hugging Face format.
