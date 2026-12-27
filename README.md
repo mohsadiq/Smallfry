@@ -30,7 +30,7 @@ I'm building Smallfry to show, end to end, that I understand how modern language
 
 - [x] Project set-up
 - [x] Model code that matches SmolLM2-135M
-- [ ] A tested training loop
+- [x] A tested training loop
 - [ ] Data preparation and GPU timing
 - [ ] Experiment 1: AdamW vs Muon
 - [ ] Experiment 2: depth vs width

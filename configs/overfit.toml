@@ -1,0 +1,25 @@
+# A training loop that can't memorise one batch has a bug. The loss should fall below 0.1.
+data_dir = "data/tinystories"
+out_dir = "runs/overfit"
+batch_size = 8
+micro_batch_size = 8
+seq_len = 128
+total_steps = 300
+warmup_steps = 10
+peak_lr = 1e-3
+dtype = "float32"
+compile = false
+eval_every = 0
+overfit_one_batch = true
+
+[model]  # ModelConfig.tiny()
+vocab_size = 49152
+d_model = 64
+n_layers = 2
+n_heads = 4
+n_kv_heads = 2
+d_ff = 128
+rope_theta = 100000.0
+rms_norm_eps = 1e-5
+max_seq_len = 128
+init_std = 0.125

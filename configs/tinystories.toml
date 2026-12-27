@@ -1,0 +1,24 @@
+data_dir = "data/tinystories"
+out_dir = "runs/tinystories"
+batch_size = 32
+micro_batch_size = 8  # 32 fits, but takes 18 GB of a 24 GB Mac and runs 20% slower
+seq_len = 512
+total_steps = 3000
+warmup_steps = 100
+peak_lr = 3e-3
+dtype = "float32"
+compile = false
+eval_every = 250
+eval_tokens = 100_000
+
+[model]
+vocab_size = 49152
+d_model = 256
+n_layers = 8
+n_heads = 4
+n_kv_heads = 2
+d_ff = 704
+rope_theta = 10000.0
+rms_norm_eps = 1e-5
+max_seq_len = 512
+init_std = 0.0625

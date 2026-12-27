@@ -203,3 +203,138 @@ LlamaConfig {
 - `uv run pytest -v` shows 14 passed, in 6.8 seconds. `uv run pytest -m "not slow"` runs the 9 fast tests in 1.8 seconds.
 
 **Next:** Week 2, Step 2.1, loss at initialisation. When writing `train.py`, save `asdict(cfg)` under `"config"` in each checkpoint, so `export_hf.py` can read it.
+
+## 2026-12-27 · Week 2, steps 2.1–2.3
+
+**Goal:** the first pieces of the training loop: a check on the starting loss, the learning-rate schedule and gradient accumulation.
+
+**Did:**
+
+- Copied the guide's three tests into `tests/` before writing any code. The schedule and accumulation tests failed first with import errors. The starting-loss test passed straight away, because Week 1's initialisation was already right.
+- Wrote `lr_at` in `src/smallfry/train.py`. It multiplies the peak by the smallest of three factors: the warmup's `(step + 1) / warmup_steps`, 1, and the decay's `(total_steps − step) / decay_steps`. Each factor is 1 or more outside its own phase, so that gives the three cases without any `if`s. A short run whose warmup runs into its decay gets the lower rate instead of a jump.
+- Wrote `accumulate_gradients`. It divides each micro-batch's loss by the number of micro-batches before `backward()`. It adds up the losses as a tensor and calls `.item()` once per step, so a GPU doesn't have to stop and wait after every micro-batch.
+
+**Numbers:**
+
+- At initialisation, the logits' standard deviation is 1.0002 and the loss is 11.357, against ln 49,152 + ½ = 11.303. With PyTorch's default embedding initialisation instead, they're 24.0 and 111.7.
+- For the main run (11,444 steps, 500 warmup), the learning rate reaches its peak at step 499 and starts to decay at step 9,156.
+- Four micro-batches of 2 give the same loss as one batch of 8, to every printed digit, and gradients within 3.4e-8. Forgetting to divide by the number of micro-batches makes the gradients exactly 4× too big, which the test catches.
+- `uv run pytest -m "not slow"` shows 13 passed, in 3.4 seconds.
+
+**Next:** Step 2.4, data.
+
+## 2026-12-27 · Week 2, step 2.4
+
+**Goal:** turn text into token shards, and read training batches from them.
+
+**Did:**
+
+- Copied the guide's four data tests into `tests/test_data.py`. They failed first with an import error.
+- Wrote `encode_documents`, `split_of` and `ShardLoader` in `src/smallfry/data.py`. The loader finds where a batch starts with a binary search over the shards' starting positions, so a batch can span any number of shards. Over five tiny shards, every starting position gives the same tokens as one concatenated array, including batches that cross four shard boundaries.
+- Wrote `scripts/prepare_data.py`, with two differences from the guide's outline. Documents wait in memory as `uint16` arrays, not lists of Python ints: 2 bytes a token instead of about 36, so a 100M-token FineWeb-Edu shard in week 3 needs 200 MB instead of 3.6 GB. And `heldout.jsonl` is written in the same shuffled order as the held-out tokens. The script refuses to write into a folder that already holds shards, because the loader would read any leftovers as part of the new data.
+- Prepared TinyStories, then decoded 300 tokens from the middle of `train_002.bin` and read them: whole stories, separated by `<|endoftext|>`.
+
+**Numbers:**
+
+- 50,000,007 train tokens in 5 shards and 200,113 held-out tokens in 1: 97 MB from 262,000 stories, in 26 seconds. That's 221 tokens a story, and the largest token id is 49,150.
+- The held-out target sets how much is read. At 1 document in 300, 200K held-out tokens takes about 262,000 stories, while 50M train tokens needs only 226,497.
+- No held-out story appears in training: hashing each document's tokens, the two sets don't overlap. TinyStories repeats itself, though: 4,084 training stories are copies of others.
+- `heldout.jsonl`, tokenized again, gives exactly `heldout_000.bin`.
+
+**Broke:** the first full run crashed after 2 shards with an `IndexError` inside Transformers. One batch of 1,000 stories held no held-out story, which happens to about 1 batch in 30 ((299/300)^1000 = 3.5%), and the tokenizer can't take an empty list. `encode_documents([])` now returns `[]`, and a new test in `tests/test_data.py` checks it.
+
+**Next:** Step 2.5, the training loop.
+
+## 2026-12-27 · Week 2, steps 2.5–2.6
+
+**Goal:** a training loop that resumes exactly, and proof that it can learn.
+
+**Did:**
+
+- Copied the guide's resume test into `tests/test_resume.py`. It failed first with an import error.
+- Wrote `TrainConfig`, `build_optimisers`, `train` and the command line in `src/smallfry/train.py`. `TrainConfig` is frozen and keyword-only, like `ModelConfig`, and checks that the batch splits into micro-batches and that `seq_len` fits the model. Checkpoints hold the model, the optimiser states, the step, the loader position, the hours so far, the random-number state and `asdict(cfg)`, which `export_hf.py` reads. They're written to a temporary file and then renamed.
+- Added a few things the guide's outline leaves out. Each is cheap now and expensive to discover on a rented GPU:
+  - The held-out loader opens at the start, so missing held-out shards fail at once, not at the end of the run.
+  - A run that has reached `stop_at_step` stops again straight away when rerun. Otherwise week 3's timing config, rerun with a new micro-batch size, would resume and carry on to step 11,444.
+  - Resuming drops any `metrics.jsonl` lines logged after the checkpoint, because those steps run again. Otherwise a crash between checkpoints leaves the same steps twice in the loss curve.
+  - A loss that isn't finite stops the run with an error.
+  - Every metrics line records the hours so far, carried across resumes, for week 5's plots against hours.
+  - The `tokens-<n>.pt` milestone copies hold the config as well as the weights, as Step 6.1 asks, and `export_hf.py` exports them.
+  - `dtype = "bfloat16"` or `compile = true` raises an error until week 3 adds them, instead of silently training in fp32.
+- Added `configs/overfit.toml` for Step 2.6: the `tiny()` model, one batch of 8 × 128 tokens, 300 steps, 10 warmup steps and a peak learning rate of 1e-3. It ran on the Mac's GPU (MPS), the loop's first run there.
+
+**Numbers:**
+
+- The resumed run's weights are bit-identical to the uninterrupted run's: the largest difference is 0.
+- Overfitting: the loss falls from 11.24 to 0.66 at step 100, first drops below 0.1 at step 140, and ends at 0.0051. The guide's fallback of 3e-3 wasn't needed. The held-out loss is 9.74, as it should be for a model that has only memorised 1,024 tokens.
+- The `tiny()` model trains at about 53,000 tokens a second on MPS, and the whole run took 9.5 seconds.
+- `uv run pytest -m "not slow"` shows 17 passed.
+
+**Broke:** nothing on the first run, so I broke things on purpose, one at a time, with throwaway scripts:
+
+| Bug | Caught by |
+| --- | --- |
+| Optimiser state not restored on resume | The resume test: the weights differ by 1.2e-2 |
+| Loader position not restored | The resume test: 1.2e-2 |
+| Step not restored, so the schedule restarts | The resume test: 1.0e-2 |
+| Targets not shifted (`y = x`) | Not the overfit check, which passes sooner, at step 120. `test_data.py` catches it |
+| No causal mask | Not the overfit check: step 160. `test_causal.py` catches it |
+| `zero_grad` forgotten in `train()` | Nothing. The overfit check passes later, at step 200 |
+
+- The overfit check proves that the loop can learn, not that it learns the right thing.
+- A forgotten `zero_grad` gets past every test: Adam rescales the piled-up gradients, so training only gets a little worse.
+- MPS isn't bit-for-bit repeatable: a second clean run ended at 0.0049 instead of 0.0051. The resume test runs on the CPU, where it is.
+
+**Next:** Step 2.7, the fixed prompts.
+
+## 2026-12-27 · Week 2, steps 2.7–2.9
+
+**Goal:** fix the evaluation prompts, then train a small model on TinyStories and plot its loss.
+
+**Did:**
+
+- Wrote the 20 fixed prompts in `configs/prompts-base.txt` and `configs/prompts-chat.txt` before any model had produced text. The base prompts open sentences about science, maths, history, literature and everyday life, with two lists, two stories and a letter. The chat prompts include a greeting, facts, explanations, two rewrites, a summary, two lists, simple maths, creative writing, advice and a translation.
+- Created `configs/tinystories.toml` from the guide, with one change: `micro_batch_size = 8` instead of 32. On MPS, 32 takes 18.1 GB of the Mac's 24 GB and runs at 19,300 tokens a second; 8 takes 5.6 GB and runs at 24,800. The optimiser still sees 32 sequences a step, and each evaluation still scores the same 98,304 tokens, so only the speed changes.
+- Trained it under `caffeinate -i`: 3,000 steps of 16,384 tokens.
+- Added a command line to `generate.py`. It rebuilds the model from the checkpoint's config, samples with temperature 0.8 and top-k 50 by default, and cuts each sample at `<|endoftext|>`. Given the opening of the overfit model's batch, it recites the memorised text word for word.
+- Wrote `scripts/plot_runs.py`. It draws training loss as a line and held-out loss as dots, against tokens seen on a log scale, and puts the final held-out loss in the legend. Saved `reports/tinystories-loss.png`.
+- Exported the trained `latest.pt` with `export_hf.py`. Transformers gives bit-identical logits.
+
+**Numbers:**
+
+- The model has 18,485,504 parameters, 5,902,592 of them outside the embedding.
+- **Speed:** my Mac (M4 Pro, 24 GB) trains it in fp32 on MPS at a median of 24,993 tokens a second, between 23,949 and 25,431. By week 3's formula (6 operations per parameter, plus attention), that's 117 million operations a token, or 2.9 trillion a second.
+- **Time:** the 49,152,000 tokens took 0.55 hours, evaluations included, not the hour the guide expects.
+- **Loss:** it starts at 11.27. Held-out loss is 2.97 at step 250, 2.19 at step 1,000 and 1.97 at step 2,000. It's levelling off by then: 1.95 at step 2,250. Then the decay from step 2,400 takes it to 1.76 at step 3,000.
+- **Final held-out loss: 1.755**, over 196,608 of the 200,113 held-out tokens: every whole batch.
+- The held-out loss stays on the training curve throughout, as it should when no data repeats.
+
+**Samples:** `uv run python -m smallfry.generate runs/tinystories/latest.pt "Once upon a time" --samples 2 --max-new-tokens 300`, seed 0, the first two it made. Both stopped on their own at `<|endoftext|>`.
+
+```text
+Once upon a time, there was a little girl named Lily. She loved to drink tea with her mom and daddy. One day, Lily's dog, Max, noticed that he was being naughty. She asked her mom what was wrong and her mom explained that sometimes others are nice and make people feel good about him.
+
+Lily was sad but excited to learn how to play. She told Max that she would buy him a new toy. Max looked at the toy and then he said, "I will pay for a new one, and then I will get enough for you." Lily smiled and said, "Okay, I'll pay for it."
+
+When Lily got to the toy store, she found a new toy that he wanted. Lily was happy again and thanked her mom for the good things. Max felt good too and continued to teach her new toy.
+```
+
+```text
+Once upon a time there was a little girl named Maria. Maria was very curious and wanted to explore the world of the world. One day, she went to the park and saw a big ice cream truck! She was so excited!
+
+"I'm going to get a drink!" Maria said.
+
+Her mother smiled and said, "Sure, let's get some cream for your mom."
+
+They got to the store, got a sweet treat of yummy ice cream. Maria ate it and said, "This is the best ice cream ever!"
+
+Her mother smiled and said, "Yes, it is. I made a special treat for you."
+
+Moral of the story: This is always important to have a lot of yummy treats.
+```
+
+The grammar is simple and mostly right, and each story has a beginning, a middle and an end. The logic slips: Max "continued to teach her new toy", and Maria wants "to explore the world of the world".
+
+**Week 2 check:** `uv run pytest -v` shows 24 passed, in 10.3 seconds. The starting loss is 11.36 in the test and 11.27 on the first training step, one batch overfits to 0.005, a resumed run matches exactly, and the samples are readable.
+
+**Next:** Week 3, Step 3.1, tokenize FineWeb-Edu.
