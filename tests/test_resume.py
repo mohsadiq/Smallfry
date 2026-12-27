@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import torch
 
@@ -43,3 +45,16 @@ def test_resumed_run_matches_uninterrupted_run(tmp_path):
     assert resumed["step"] == straight["step"] == 20
     for name, tensor in straight["model"].items():
         torch.testing.assert_close(resumed["model"][name], tensor, atol=1e-6, rtol=0)
+
+
+def test_a_fresh_start_replaces_the_old_metrics(tmp_path):
+    write_tokens(tmp_path / "train_000.bin", 50_000, seed=1)
+    write_tokens(tmp_path / "heldout_000.bin", 5_000, seed=2)
+
+    run(tmp_path, "crashed", stop_at_step=6, log_every=1)
+    # As if it crashed before saving latest.pt, so the next run starts again from step 0.
+    (tmp_path / "crashed" / "latest.pt").unlink()
+    run(tmp_path, "crashed", stop_at_step=3, log_every=1)
+
+    lines = (tmp_path / "crashed" / "metrics.jsonl").read_text().splitlines()
+    assert [json.loads(line)["step"] for line in lines] == [1, 2, 3]
