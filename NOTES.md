@@ -15,10 +15,9 @@ No rentals yet.
 
 **Did:**
 
-- Wrote the project plan and a step-by-step guide. Both stay local, kept out of the repo by `.gitignore`.
 - Installed `gh` and `hf` and logged in to both.
 - Created the uv project: Python 3.12, PyTorch 2.16.0, Transformers 5.27.1, with pytest and ruff set up. 81 packages locked in `uv.lock`.
-- Wrote a README for recruiters, published the repo at github.com/mohsadiq/Smallfry, and added a description and topics.
+- Wrote a README, published the repo at github.com/mohsadiq/Smallfry, and added a description and topics.
 - Reserved `itxmsh/Smallfry-135M` on Hugging Face as a private repo.
 
 **Numbers:** PyTorch can use the Mac's GPU (MPS: `True`).
