@@ -203,3 +203,22 @@ LlamaConfig {
 - `uv run pytest -v` shows 14 passed, in 6.8 seconds. `uv run pytest -m "not slow"` runs the 9 fast tests in 1.8 seconds.
 
 **Next:** Week 2, Step 2.1, loss at initialisation. When writing `train.py`, save `asdict(cfg)` under `"config"` in each checkpoint, so `export_hf.py` can read it.
+
+## 2026-12-27 · Week 2, steps 2.1–2.3
+
+**Goal:** the first pieces of the training loop: a check on the starting loss, the learning-rate schedule and gradient accumulation.
+
+**Did:**
+
+- Copied the guide's three tests into `tests/` before writing any code. The schedule and accumulation tests failed first with import errors. The starting-loss test passed straight away, because Week 1's initialisation was already right.
+- Wrote `lr_at` in `src/smallfry/train.py`. It multiplies the peak by the smallest of three factors: the warmup's `(step + 1) / warmup_steps`, 1, and the decay's `(total_steps − step) / decay_steps`. Each factor is 1 or more outside its own phase, so that gives the three cases without any `if`s. A short run whose warmup runs into its decay gets the lower rate instead of a jump.
+- Wrote `accumulate_gradients`. It divides each micro-batch's loss by the number of micro-batches before `backward()`. It adds up the losses as a tensor and calls `.item()` once per step, so a GPU doesn't have to stop and wait after every micro-batch.
+
+**Numbers:**
+
+- At initialisation, the logits' standard deviation is 1.0002 and the loss is 11.357, against ln 49,152 + ½ = 11.303. With PyTorch's default embedding initialisation instead, they're 24.0 and 111.7.
+- For the main run (11,444 steps, 500 warmup), the learning rate reaches its peak at step 499 and starts to decay at step 9,156.
+- Four micro-batches of 2 give the same loss as one batch of 8, to every printed digit, and gradients within 3.4e-8. Forgetting to divide by the number of micro-batches makes the gradients exactly 4× too big, which the test catches.
+- `uv run pytest -m "not slow"` shows 13 passed, in 3.4 seconds.
+
+**Next:** Step 2.4, data.
