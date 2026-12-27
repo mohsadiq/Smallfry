@@ -94,3 +94,21 @@ LlamaConfig {
 ```
 
 **Next:** Step 0.5, the model config.
+
+## 2026-12-27 · First session, step 0.5
+
+**Goal:** write `ModelConfig`, the settings that every later step reads.
+
+**Did:**
+
+- Wrote `ModelConfig` in `src/smallfry/config.py`: the ten fields from the guide's names table, a `head_dim` property (`d_model // n_heads`), and two presets, `smollm2_135m()` and `tiny()`.
+- Made it frozen and keyword-only. A config can't change after a model is built from it, and ten similar-looking numbers can't be passed in the wrong order.
+- Compared `smollm2_135m()` with SmolLM2-135M's own config, field by field. The only difference is `max_seq_len`: 2,048, Smallfry's training context, instead of 8,192.
+- Ran Step 0.6's `test_smollm2_config` assertions early. All pass.
+
+**Numbers:**
+
+- A Hugging Face Llama built from `smollm2_135m()` has 134,515,008 parameters, the same as SmolLM2-135M in Step 0.4.
+- One built from `tiny()` has 3,219,776, and 97.7% of them are the embedding. `head_dim` is 16 and `init_std` is 0.125.
+
+**Next:** Step 0.6, RMSNorm, test first.
