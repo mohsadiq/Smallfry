@@ -244,3 +244,45 @@ LlamaConfig {
 **Broke:** the first full run crashed after 2 shards with an `IndexError` inside Transformers. One batch of 1,000 stories held no held-out story, which happens to about 1 batch in 30 ((299/300)^1000 = 3.5%), and the tokenizer can't take an empty list. `encode_documents([])` now returns `[]`, and a new test in `tests/test_data.py` checks it.
 
 **Next:** Step 2.5, the training loop.
+
+## 2026-12-27 · Week 2, steps 2.5–2.6
+
+**Goal:** a training loop that resumes exactly, and proof that it can learn.
+
+**Did:**
+
+- Copied the guide's resume test into `tests/test_resume.py`. It failed first with an import error.
+- Wrote `TrainConfig`, `build_optimisers`, `train` and the command line in `src/smallfry/train.py`. `TrainConfig` is frozen and keyword-only, like `ModelConfig`, and checks that the batch splits into micro-batches and that `seq_len` fits the model. Checkpoints hold the model, the optimiser states, the step, the loader position, the hours so far, the random-number state and `asdict(cfg)`, which `export_hf.py` reads. They're written to a temporary file and then renamed.
+- Added a few things the guide's outline leaves out. Each is cheap now and expensive to discover on a rented GPU:
+  - The held-out loader opens at the start, so missing held-out shards fail at once, not at the end of the run.
+  - A run that has reached `stop_at_step` stops again straight away when rerun. Otherwise week 3's timing config, rerun with a new micro-batch size, would resume and carry on to step 11,444.
+  - Resuming drops any `metrics.jsonl` lines logged after the checkpoint, because those steps run again. Otherwise a crash between checkpoints leaves the same steps twice in the loss curve.
+  - A loss that isn't finite stops the run with an error.
+  - Every metrics line records the hours so far, carried across resumes, for week 5's plots against hours.
+  - The `tokens-<n>.pt` milestone copies hold the config as well as the weights, as Step 6.1 asks, and `export_hf.py` exports them.
+  - `dtype = "bfloat16"` or `compile = true` raises an error until week 3 adds them, instead of silently training in fp32.
+- Added `configs/overfit.toml` for Step 2.6: the `tiny()` model, one batch of 8 × 128 tokens, 300 steps, 10 warmup steps and a peak learning rate of 1e-3. It ran on the Mac's GPU (MPS), the loop's first run there.
+
+**Numbers:**
+
+- The resumed run's weights are bit-identical to the uninterrupted run's: the largest difference is 0.
+- Overfitting: the loss falls from 11.24 to 0.66 at step 100, first drops below 0.1 at step 140, and ends at 0.0051. The guide's fallback of 3e-3 wasn't needed. The held-out loss is 9.74, as it should be for a model that has only memorised 1,024 tokens.
+- The `tiny()` model trains at about 53,000 tokens a second on MPS, and the whole run took 9.5 seconds.
+- `uv run pytest -m "not slow"` shows 17 passed.
+
+**Broke:** nothing on the first run, so I broke things on purpose, one at a time, with throwaway scripts:
+
+| Bug | Caught by |
+| --- | --- |
+| Optimiser state not restored on resume | The resume test: the weights differ by 1.2e-2 |
+| Loader position not restored | The resume test: 1.2e-2 |
+| Step not restored, so the schedule restarts | The resume test: 1.0e-2 |
+| Targets not shifted (`y = x`) | Not the overfit check, which passes sooner, at step 120. `test_data.py` catches it |
+| No causal mask | Not the overfit check: step 160. `test_causal.py` catches it |
+| `zero_grad` forgotten in `train()` | Nothing. The overfit check passes later, at step 200 |
+
+- The overfit check proves that the loop can learn, not that it learns the right thing.
+- A forgotten `zero_grad` gets past every test: Adam rescales the piled-up gradients, so training only gets a little worse.
+- MPS isn't bit-for-bit repeatable: a second clean run ended at 0.0049 instead of 0.0051. The resume test runs on the CPU, where it is.
+
+**Next:** Step 2.7, the fixed prompts.
