@@ -286,3 +286,55 @@ LlamaConfig {
 - MPS isn't bit-for-bit repeatable: a second clean run ended at 0.0049 instead of 0.0051. The resume test runs on the CPU, where it is.
 
 **Next:** Step 2.7, the fixed prompts.
+
+## 2026-12-27 · Week 2, steps 2.7–2.9
+
+**Goal:** fix the evaluation prompts, then train a small model on TinyStories and plot its loss.
+
+**Did:**
+
+- Wrote the 20 fixed prompts in `configs/prompts-base.txt` and `configs/prompts-chat.txt` before any model had produced text. The base prompts open sentences about science, maths, history, literature and everyday life, with two lists, two stories and a letter. The chat prompts include a greeting, facts, explanations, two rewrites, a summary, two lists, simple maths, creative writing, advice and a translation.
+- Created `configs/tinystories.toml` from the guide, with one change: `micro_batch_size = 8` instead of 32. On MPS, 32 takes 18.1 GB of the Mac's 24 GB and runs at 19,300 tokens a second; 8 takes 5.6 GB and runs at 24,800. The optimiser still sees 32 sequences a step, and each evaluation still scores the same 98,304 tokens, so only the speed changes.
+- Trained it under `caffeinate -i`: 3,000 steps of 16,384 tokens.
+- Added a command line to `generate.py`. It rebuilds the model from the checkpoint's config, samples with temperature 0.8 and top-k 50 by default, and cuts each sample at `<|endoftext|>`. Given the opening of the overfit model's batch, it recites the memorised text word for word.
+- Wrote `scripts/plot_runs.py`. It draws training loss as a line and held-out loss as dots, against tokens seen on a log scale, and puts the final held-out loss in the legend. Saved `reports/tinystories-loss.png`.
+- Exported the trained `latest.pt` with `export_hf.py`. Transformers gives bit-identical logits.
+
+**Numbers:**
+
+- The model has 18,485,504 parameters, 5,902,592 of them outside the embedding.
+- **Speed:** my Mac (M4 Pro, 24 GB) trains it in fp32 on MPS at a median of 24,993 tokens a second, between 23,949 and 25,431. By week 3's formula (6 operations per parameter, plus attention), that's 117 million operations a token, or 2.9 trillion a second.
+- **Time:** the 49,152,000 tokens took 0.55 hours, evaluations included, not the hour the guide expects.
+- **Loss:** it starts at 11.27. Held-out loss is 2.97 at step 250, 2.19 at step 1,000 and 1.97 at step 2,000. It's levelling off by then: 1.95 at step 2,250. Then the decay from step 2,400 takes it to 1.76 at step 3,000.
+- **Final held-out loss: 1.755**, over 196,608 of the 200,113 held-out tokens: every whole batch.
+- The held-out loss stays on the training curve throughout, as it should when no data repeats.
+
+**Samples:** `uv run python -m smallfry.generate runs/tinystories/latest.pt "Once upon a time" --samples 2 --max-new-tokens 300`, seed 0, the first two it made. Both stopped on their own at `<|endoftext|>`.
+
+```text
+Once upon a time, there was a little girl named Lily. She loved to drink tea with her mom and daddy. One day, Lily's dog, Max, noticed that he was being naughty. She asked her mom what was wrong and her mom explained that sometimes others are nice and make people feel good about him.
+
+Lily was sad but excited to learn how to play. She told Max that she would buy him a new toy. Max looked at the toy and then he said, "I will pay for a new one, and then I will get enough for you." Lily smiled and said, "Okay, I'll pay for it."
+
+When Lily got to the toy store, she found a new toy that he wanted. Lily was happy again and thanked her mom for the good things. Max felt good too and continued to teach her new toy.
+```
+
+```text
+Once upon a time there was a little girl named Maria. Maria was very curious and wanted to explore the world of the world. One day, she went to the park and saw a big ice cream truck! She was so excited!
+
+"I'm going to get a drink!" Maria said.
+
+Her mother smiled and said, "Sure, let's get some cream for your mom."
+
+They got to the store, got a sweet treat of yummy ice cream. Maria ate it and said, "This is the best ice cream ever!"
+
+Her mother smiled and said, "Yes, it is. I made a special treat for you."
+
+Moral of the story: This is always important to have a lot of yummy treats.
+```
+
+The grammar is simple and mostly right, and each story has a beginning, a middle and an end. The logic slips: Max "continued to teach her new toy", and Maria wants "to explore the world of the world".
+
+**Week 2 check:** `uv run pytest -v` shows 24 passed, in 10.3 seconds. The starting loss is 11.36 in the test and 11.27 on the first training step, one batch overfits to 0.005, a resumed run matches exactly, and the samples are readable.
+
+**Next:** Week 3, Step 3.1, tokenize FineWeb-Edu.
