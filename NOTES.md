@@ -371,3 +371,27 @@ The grammar is simple and mostly right, and each story has a beginning, a middle
 **Broke:** my estimate, before I measured. I'd assumed `shuffle()` read one file at a time, which would put 3–7 crawls in each shard. It reads 10 at a time, so each shard gets about 27, but over 3B tokens a third of the crawls would never be read at all. The fix was the same; the reason was different.
 
 **Next:** Step 3.1, tokenize 3B tokens of FineWeb-Edu.
+
+## 2026-12-27 · Week 3, step 3.1
+
+**Goal:** 3B tokens of FineWeb-Edu, tokenized into shards that any machine can download.
+
+**Did:** ran the guide's command under `caffeinate -i`, on mains power, with the new row-group order. Then checked the folder with a throwaway script that reads one shard at a time.
+
+**Numbers:**
+
+- **Time:** 12.2 minutes, not overnight, from 19:38 to 19:51 UTC. That's 4.1M tokens a second, read and tokenized.
+- **Train:** 3,000,002,840 tokens from 2,870,967 documents, in 30 shards of 99.95M to 100.01M tokens (200 MB each). The average document is 1,045 tokens.
+- **Held-out:** 10,002,063 tokens from 9,949 documents, in one shard, with the same documents' text in `heldout.jsonl`.
+- 2,932,000 documents read in all: the 51,084 that weren't kept came after their side was full.
+- 5.6 GB on disk, from revision `87f09149` of the dataset.
+
+**Checks:**
+
+- The held-out shard matches `heldout.jsonl` token for token, every held-out text hashes to the held-out side, and none of the train documents is held out.
+- 37,210 train documents (1.3%) exactly repeat another one. FineWeb-Edu removes near-duplicates within each crawl, not across crawls.
+- A random 500-token window, at token 76,397,250 of `train_004.bin`, is a student essay comparing Ophelia in *Hamlet* with a mother in a Nino Ricci novel. Its quotation marks are garbled (`Ã¢â¬Å"` for `“`), from text that was decoded wrongly twice somewhere along the way. That's rare: none of the 9,949 held-out documents has it, and 14 (0.1%) have the milder kind, such as `â€™` for `’`.
+- Around a document boundary in `train_027.bin`, `<|endoftext|>` sits between the end of a page about cats and smoke and the start of one about oil and gas.
+- `<|endoftext|>` appears 2,870,968 times, one more than the number of train documents. One document contains the text `<|endoftext|>`, and the tokenizer turns it into the real token. Other special tokens come from text in the same way: `<filename>` 80 times, `<reponame>` 4 and `<repo_name>` 3. The chat tokens, `<|im_start|>` and `<|im_end|>`, never appear. 88 tokens in 3B is too few to matter, so I left `encode_documents` as it is. Passing `split_special_tokens=True` to the tokenizer would keep such text as text.
+
+**Next:** Step 3.2, upload the shards to Hugging Face.
