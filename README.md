@@ -4,7 +4,7 @@ A small Llama-style language model, written and trained from scratch.
 
 I'm building Smallfry to show, end to end, that I understand how modern language models work: how they're built, how to prove the code is correct, how to run fair experiments, and how to ship a model that other people can use.
 
-> **Status:** in progress, started December 2026. This page describes the plan, and results will replace it as each stage finishes.
+> **Status:** started December 2026, and paused while I find a GPU for training. This page describes the plan, and results will replace it as each stage finishes.
 
 ## The plan
 
@@ -43,5 +43,7 @@ I'm building Smallfry to show, end to end, that I understand how modern language
 PyTorch · Hugging Face Transformers, Datasets and Hub · lm-evaluation-harness · llama.cpp · Ollama · uv · pytest
 
 ## Acknowledgements
+
+Smallfry is inspired by Andrej Karpathy's [Neural Networks: Zero to Hero](https://karpathy.ai/zero-to-hero.html).
 
 The architecture and tokenizer follow [SmolLM2](https://huggingface.co/HuggingFaceTB/SmolLM2-135M), and the training data is [FineWeb-Edu](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu), both from Hugging Face.

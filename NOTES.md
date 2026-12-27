@@ -338,3 +338,60 @@ The grammar is simple and mostly right, and each story has a beginning, a middle
 **Week 2 check:** `uv run pytest -v` shows 24 passed, in 10.3 seconds. The starting loss is 11.36 in the test and 11.27 on the first training step, one batch overfits to 0.005, a resumed run matches exactly, and the samples are readable.
 
 **Next:** Week 3, Step 3.1, tokenize FineWeb-Edu.
+
+## 2026-12-27 · Week 3, before step 3.1
+
+**Goal:** fix three things before tokenizing FineWeb-Edu: old metrics surviving a fresh start, the order `prepare_data.py` reads a dataset in, and recording which version of the dataset it read.
+
+**Did:**
+
+- `train()` now drops the records after its starting step every time it starts, not only when it resumes. `latest.pt` is first saved 30 minutes in, so a run that crashed sooner left its records behind, and the next run, starting again from step 0, appended a second copy of the same steps. The new test in `test_resume.py` failed before the fix, with steps 1–6 followed by steps 1–3.
+- `prepare_data.py` reads the dataset at its current commit, and `manifest.json` records the commit's sha. It also records the `datasets` version, because the shuffle's order can change between versions, as below.
+- `prepare_data.py` calls `reshard()` before `shuffle()`, so each Parquet row group, about 1,000 documents, is a shard of its own, and the shuffle mixes row groups from every file. It reads only the text column.
+- Running it into a folder that already holds shards now says there's no resume: delete the folder and run it again.
+
+**Numbers:**
+
+- In `datasets` 5.2.0, `shuffle()` shuffles the shards, splits them into 10 groups and fills its 10,000-document buffer from the groups in turn. Without `reshard()`, FineWeb-Edu's `sample-10BT` has 14 shards, one per file, so 4 of the groups read two files, one after the other.
+- Which crawls the first 3B tokens would come from, worked out from the Parquet footers, which give the first and last crawl in each of the 9,673 row groups:
+
+| Order | Files read | Crawls never read | Distance from the whole dataset's mix of crawls |
+| --- | --- | --- | --- |
+| Whole files (the old order) | 11 of 14 | 35 of 95, with at least 29% of the documents | 0.35 |
+| Row groups (the new order) | 14 of 14 | None | 0.06 |
+
+- The distance is the total variation distance: 0 is a perfect match and 1 is no overlap. The new order's 0.06 is the noise of reading a random 30% of the row groups.
+- By year, the old order would take 3% of its documents from 2015 instead of 6%, and 14% from 2017 instead of 11%. The new order is within a point of the whole dataset in every year.
+- Within one shard: the first 95,000 documents, one 100M-token shard's worth, span 27 crawls in the old order and 61 in the new one.
+- The new order reads about 5,000 documents a second once it's going, against 10,000 or more for whole files, because each row group needs its file's footer read again. For the 2.9 million documents that 3B tokens need, that's about 10 minutes of reading.
+- A 20M-token trial run on FineWeb-Edu took 0.4 minutes. Its held-out shard matches `heldout.jsonl` token for token, none of its 18,737 train documents is held out, and a random 500-token window decodes to a passage about wool technology, with `<|endoftext|>` between documents. A TinyStories trial still works, from its 2,120 row groups.
+- The tokenizer warns once that a 10,221-token document is longer than its 8,192-token maximum. That's harmless: the loader cuts the stream into 2,048-token windows.
+- `uv run pytest` shows 25 passed.
+
+**Broke:** my estimate, before I measured. I'd assumed `shuffle()` read one file at a time, which would put 3–7 crawls in each shard. It reads 10 at a time, so each shard gets about 27, but over 3B tokens a third of the crawls would never be read at all. The fix was the same; the reason was different.
+
+**Next:** Step 3.1, tokenize 3B tokens of FineWeb-Edu.
+
+## 2026-12-27 · Week 3, step 3.1
+
+**Goal:** 3B tokens of FineWeb-Edu, tokenized into shards that any machine can download.
+
+**Did:** ran the guide's command under `caffeinate -i`, on mains power, with the new row-group order. Then checked the folder with a throwaway script that reads one shard at a time.
+
+**Numbers:**
+
+- **Time:** 12.2 minutes, not overnight, from 19:38 to 19:51 UTC. That's 4.1M tokens a second, read and tokenized.
+- **Train:** 3,000,002,840 tokens from 2,870,967 documents, in 30 shards of 99.95M to 100.01M tokens (200 MB each). The average document is 1,045 tokens.
+- **Held-out:** 10,002,063 tokens from 9,949 documents, in one shard, with the same documents' text in `heldout.jsonl`.
+- 2,932,000 documents read in all: the 51,084 that weren't kept came after their side was full.
+- 5.6 GB on disk, from revision `87f09149` of the dataset.
+
+**Checks:**
+
+- The held-out shard matches `heldout.jsonl` token for token, every held-out text hashes to the held-out side, and none of the train documents is held out.
+- 37,210 train documents (1.3%) exactly repeat another one. FineWeb-Edu removes near-duplicates within each crawl, not across crawls.
+- A random 500-token window, at token 76,397,250 of `train_004.bin`, is a student essay comparing Ophelia in *Hamlet* with a mother in a Nino Ricci novel. Its quotation marks are garbled (`Ã¢â¬Å"` for `“`), from text that was decoded wrongly twice somewhere along the way. That's rare: none of the 9,949 held-out documents has it, and 14 (0.1%) have the milder kind, such as `â€™` for `’`.
+- Around a document boundary in `train_027.bin`, `<|endoftext|>` sits between the end of a page about cats and smoke and the start of one about oil and gas.
+- `<|endoftext|>` appears 2,870,968 times, one more than the number of train documents. One document contains the text `<|endoftext|>`, and the tokenizer turns it into the real token. Other special tokens come from text in the same way: `<filename>` 80 times, `<reponame>` 4 and `<repo_name>` 3. The chat tokens, `<|im_start|>` and `<|im_end|>`, never appear. 88 tokens in 3B is too few to matter, so I left `encode_documents` as it is. Passing `split_special_tokens=True` to the tokenizer would keep such text as text.
+
+**Next:** Step 3.2, upload the shards to Hugging Face.

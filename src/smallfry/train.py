@@ -162,7 +162,7 @@ def append_jsonl(path: Path, record: dict) -> None:
 
 
 def drop_records_after(path: Path, step: int) -> None:
-    """Removes records logged after step, because a resumed run does those steps again."""
+    """Removes records logged after step, because the run is about to do those steps again."""
     if path.exists():
         lines = [line for line in path.read_text().splitlines() if json.loads(line)["step"] <= step]
         path.write_text("".join(line + "\n" for line in lines))
@@ -195,8 +195,10 @@ def train(cfg: TrainConfig) -> None:
         step, loader.position = checkpoint["step"], checkpoint["position"]
         hours_before = checkpoint["hours"]
         torch.set_rng_state(checkpoint["rng"])
-        drop_records_after(metrics, step)
         print(f"Resuming from {latest} at step {step:,}", flush=True)
+    # Without latest.pt, step is 0, so this clears the records of a run that crashed before its
+    # first checkpoint.
+    drop_records_after(metrics, step)
 
     tokens_per_step = cfg.batch_size * cfg.seq_len
     last_step = cfg.total_steps

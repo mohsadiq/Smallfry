@@ -3,13 +3,16 @@
     uv run python scripts/prepare_data.py --dataset roneneldan/TinyStories --out data/tinystories \\
       --train-tokens 50_000_000 --heldout-tokens 200_000 --shard-tokens 10_000_000
 
-Streams the dataset's train split in a shuffled order and sends about 1 document in 300 to the
-held-out side, chosen by a hash of its text. Writes to the output folder:
+Streams the dataset's train split at its current commit, reading its Parquet row groups (about
+1,000 documents each) in a random order from all of its files, and sends about 1 document in 300
+to the held-out side, chosen by a hash of its text. Writes to the output folder:
 
   train_000.bin, ...    each document's tokens, followed by <|endoftext|> (id 0)
   heldout_000.bin, ...  the same for the held-out documents
   heldout.jsonl         the held-out documents' text, in the same order as their tokens
   manifest.json         where the data came from, and how much there is
+
+There's no resume: if a run stops early, delete the output folder and run it again.
 """
 
 import argparse
@@ -19,8 +22,10 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import datasets
 import numpy as np
 from datasets import load_dataset
+from huggingface_hub import HfApi
 from transformers import AutoTokenizer
 
 from smallfry.convert import TOKENIZER_ID
@@ -95,7 +100,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     # Leftover shards from an earlier run would be read as part of this one.
     if any(out.glob("*.bin")) or (out / "heldout.jsonl").exists():
-        raise SystemExit(f"{out} already holds shards: delete them first")
+        raise SystemExit(f"{out} already holds shards. There's no resume: delete it and run again")
 
     tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_ID)
     rng = random.Random(SEED)
@@ -103,7 +108,21 @@ def main() -> None:
         "train": Side("train", out, args.train_tokens, args.shard_tokens, rng),
         "heldout": Side("heldout", out, args.heldout_tokens, args.shard_tokens, rng),
     }
-    stream = load_dataset(args.dataset, args.config, split="train", streaming=True)
+    # The commit sha, so the dataset can't change during the run and the manifest can record it.
+    revision = HfApi().dataset_info(args.dataset).sha
+    stream = load_dataset(
+        args.dataset,
+        args.config,
+        split="train",
+        streaming=True,
+        revision=revision,
+        columns=["text"],
+    )
+    # Each row group becomes a shard of its own, so the shuffle mixes row groups from every file.
+    # Shuffling whole files, it reads up to 10 at a time from their starts: 3B tokens of
+    # FineWeb-Edu would come from 11 of its 14 files and miss 35 of its 95 crawls.
+    stream = stream.reshard()
+    row_groups = stream.num_shards
     stream = stream.shuffle(seed=SEED, buffer_size=SHUFFLE_BUFFER)
 
     start = time.time()
@@ -130,11 +149,14 @@ def main() -> None:
     minutes = (time.time() - start) / 60
     manifest = {
         "dataset": args.dataset,
+        "revision": revision,
         "config": args.config,
         "split": "train",
         "tokenizer": TOKENIZER_ID,
         "seed": SEED,
+        "row_groups": row_groups,
         "shuffle_buffer": SHUFFLE_BUFFER,
+        "datasets_version": datasets.__version__,  # the shuffle's order can change between versions
         "heldout_rule": "first 8 bytes of sha256(text), as a big-endian integer, divisible by 300",
         "shard_tokens": args.shard_tokens,
         "documents_read": documents_read,
