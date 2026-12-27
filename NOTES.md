@@ -112,3 +112,18 @@ LlamaConfig {
 - One built from `tiny()` has 3,219,776, and 97.7% of them are the embedding. `head_dim` is 16 and `init_std` is 0.125.
 
 **Next:** Step 0.6, RMSNorm, test first.
+
+## 2026-12-27 · First session, step 0.6
+
+**Goal:** write RMSNorm, test first.
+
+**Did:**
+
+- Copied the guide's three tests into `tests/test_layers.py` and ran them before writing any code. They failed as expected: `ModuleNotFoundError: No module named 'smallfry.model'`.
+- Wrote `RMSNorm` in `src/smallfry/model.py`, with the same operations in the same order as Hugging Face's `LlamaRMSNorm`: normalise in fp32, cast back to the input's dtype, then multiply by `weight`.
+- Checked it against `LlamaRMSNorm` more strictly than the test does. Forward and backward passes are bit-identical (`torch.equal`) in fp32, bf16 and fp16, on the CPU and on MPS.
+- Found that the order matters. Multiplying by `weight` in fp32 and casting back at the very end changes 25.6% of bf16 outputs, by up to 0.031. fp32 outputs don't change.
+
+**Numbers:** `uv run pytest tests/test_layers.py -v` shows 3 passed, in 1.75 seconds.
+
+**Next:** Week 1, Step 1.1, rotary position embeddings (RoPE).
