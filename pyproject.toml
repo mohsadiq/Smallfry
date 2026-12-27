@@ -1,0 +1,38 @@
+[project]
+name = "smallfry"
+version = "0.1.0"
+description = "A small Llama-style language model, built and trained from scratch"
+readme = "README.md"
+authors = [
+    { name = "Sadiq Hosainy", email = "moh.sadiq22@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "datasets>=5.2.0",
+    "huggingface-hub>=2.8.0",
+    "numpy>=2.5.5",
+    "safetensors>=0.8.0",
+    "torch>=2.16.0",
+    "transformers>=5.27.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.10.6,<0.11.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "matplotlib>=3.11.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: downloads from Hugging Face"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

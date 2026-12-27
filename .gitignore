@@ -1,0 +1,26 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Planning documents, kept local
+docs/plan.md
+docs/guide/
+
+# macOS
+.DS_Store
+
+# Data, training runs and model files
+data/
+out/
+runs/
+results/
+*.pt
+*.bin
+*.gguf
