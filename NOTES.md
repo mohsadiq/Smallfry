@@ -183,3 +183,23 @@ LlamaConfig {
 - An fp32 test can't see RMSNorm's precision bug at all. Step 0.6's bf16 comparison is what covers it.
 
 **Next:** Step 1.8, export to Hugging Face format.
+
+## 2026-12-27 · Week 1, step 1.8
+
+**Goal:** export Smallfry to Hugging Face format, so Transformers, lm-eval and llama.cpp can load it.
+
+**Did:**
+
+- Copied the guide's two export tests into `tests/test_export.py`. They failed first with an import error.
+- Wrote `save_hf` in `src/smallfry/convert.py`. It builds a `LlamaConfig` from the `ModelConfig`, renames the weights back to Hugging Face's names with `lm_head.weight` sharing the embedding's tensor, and saves the model and SmolLM2-135M's tokenizer. Transformers 5 doesn't write `add_bos_token` at all, so `save_hf` adds `"add_bos_token": false` to `tokenizer_config.json` itself.
+- Wrote `scripts/export_hf.py`. It loads a checkpoint with `weights_only=True`, rebuilds the model from `checkpoint["config"]["model"]`, loads `checkpoint["model"]` and calls `save_hf`.
+- Exported SmolLM2-135M's weights through `load_from_hf` and `save_hf`. Transformers loads the folder with the output layer still tied, and its logits are bit-identical to SmolLM2-135M's. The exported tokenizer gives the same ids for "Gravity is" and adds no start token.
+- Ran `export_hf.py` on a checkpoint holding the same weights with `smollm2_135m()`'s config: `max_position_embeddings` is 2,048, and the logits are again bit-identical.
+
+**Numbers:**
+
+- `model.safetensors` is 538 MB, twice SmolLM2's 269 MB, because it's fp32 rather than bf16. It holds only one copy of the tied embedding: 272 tensors, with no `lm_head.weight`.
+- `save_hf` takes 2.2 seconds for the full model.
+- `uv run pytest -v` shows 14 passed, in 6.8 seconds. `uv run pytest -m "not slow"` runs the 9 fast tests in 1.8 seconds.
+
+**Next:** Week 2, Step 2.1, loss at initialisation. When writing `train.py`, save `asdict(cfg)` under `"config"` in each checkpoint, so `export_hf.py` can read it.

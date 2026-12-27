@@ -29,7 +29,7 @@ I'm building Smallfry to show, end to end, that I understand how modern language
 ## Roadmap
 
 - [x] Project set-up
-- [ ] Model code that matches SmolLM2-135M
+- [x] Model code that matches SmolLM2-135M
 - [ ] A tested training loop
 - [ ] Data preparation and GPU timing
 - [ ] Experiment 1: AdamW vs Muon
