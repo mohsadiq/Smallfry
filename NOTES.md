@@ -127,3 +127,79 @@ LlamaConfig {
 **Numbers:** `uv run pytest tests/test_layers.py -v` shows 3 passed, in 1.75 seconds.
 
 **Next:** Week 1, Step 1.1, rotary position embeddings (RoPE).
+
+## 2026-12-27 · Week 1, steps 1.1–1.4
+
+**Goal:** write the model: RoPE, attention, the MLP, and the blocks that make the whole network.
+
+**Did:**
+
+- Added the guide's four RoPE tests to `tests/test_layers.py`, and created `tests/test_causal.py`, before writing the code they test. Both failed first with import errors.
+- Wrote `rope_cos_sin` and `apply_rope` in the rotate-half layout. Over 2,048 positions, the cosines, sines and rotated queries and keys are bit-identical to Hugging Face's `LlamaRotaryEmbedding` and `apply_rotary_pos_emb`. `apply_rope` casts the cosines and sines to the input's dtype, as Hugging Face does, so bf16 queries and keys will stay bf16 in week 3.
+- Wrote `Attention` with Hugging Face's names, using `F.scaled_dot_product_attention(..., is_causal=True, enable_gqa=True)`. Given the same weights, its output is bit-identical to `LlamaAttention` with SDPA, and within 2.1e-7 of the eager version.
+- Found that `enable_gqa` works on MPS in PyTorch 2.16, within 2.4e-7 of the CPU, so the `repeat_interleave` fallback isn't needed.
+- Wrote the SwiGLU `MLP`. It's bit-identical to `LlamaMLP`.
+- Wrote `Block` and `Smallfry`. RoPE's tables are non-persistent buffers, every `nn.Linear` and `nn.Embedding` weight starts from a normal distribution with standard deviation `init_std`, and the output layer is `x @ embed_tokens.weight.T`. A sequence longer than `max_seq_len` raises a clear error instead of a broadcasting one.
+
+**Numbers:**
+
+- `Smallfry(ModelConfig.smollm2_135m())` has 134,515,008 parameters, the same as SmolLM2-135M. Its state dict has 272 tensors, named as Hugging Face's without `model.` and `lm_head.weight`.
+- At initialisation, the logits' standard deviation is 1.000, and the loss on random tokens is 11.357, against ln 49,152 + ½ = 11.303. Step 2.1's check should pass.
+- `uv run pytest tests/test_layers.py tests/test_causal.py -v` shows 9 passed, in 1.91 seconds.
+
+**Next:** Step 1.5, load SmolLM2's weights.
+
+## 2026-12-27 · Week 1, steps 1.5–1.7
+
+**Goal:** load SmolLM2-135M's weights into Smallfry, generate text, and prove the outputs match Hugging Face's.
+
+**Did:**
+
+- Wrote `load_from_hf` in `src/smallfry/convert.py`. It builds a `ModelConfig` from the Hugging Face config, strips `model.` from each name, drops `lm_head.weight` and loads with `strict=True`. It refuses untied embeddings and scaled RoPE, which would otherwise load without errors and give wrong outputs.
+- Wrote `generate` in `src/smallfry/generate.py`: greedy when `temperature=0`, otherwise temperature and optional top-k sampling. It always adds exactly `max_new_tokens`, and feeds in only the last `max_seq_len` tokens. Checked that `top_k=1` gives the greedy tokens, and that `top_k=5` only ever picks one of the 5 best.
+- Copied the guide's correctness test into `tests/test_parity.py`. All 3 tests passed on the first run.
+- Traced why the logits stop being bit-identical beyond 64 tokens. Forward hooks put the first difference in layer 0's attention, where the queries and keys going into SDPA differed but the values didn't. The cause is the RoPE tables: ours are computed once for all 8,192 positions and sliced, Hugging Face's for just the positions in each call. For 512 positions, 371 of the 65,536 entries differ, by up to 1.2e-7. Tables computed for the same length are identical, and so are all of them with one thread, so it comes from how PyTorch splits a big `cos` and `sin` across threads. It's rounding, not a bug.
+
+**Numbers:**
+
+- Loading SmolLM2-135M takes 2.3 seconds, and all 272 tensors equal Hugging Face's. `uv run pytest tests/test_parity.py -v` shows 3 passed, in 6.3 seconds.
+- On the test's 2 × 64 tokens, the logits are bit-identical to Hugging Face's default (SDPA) attention. Hugging Face's own eager and SDPA attention differ by 6.3e-5, and so do ours and eager.
+- Over a full 2,048-token context, the largest difference is 7.8e-5, from the RoPE rounding above.
+- On MPS, ours matches Hugging Face to 6.8e-5, but differs from the CPU by 2.3e-4. The 1e-4 tolerance only makes sense with both models on the same device.
+- The greedy continuation, identical to Hugging Face's for all 50 tokens: "Gravity is the force that holds the Earth and the Moon together. The Moon is a satellite of the Earth. It is a rocky body that orbits the Earth. The Moon is the only natural satellite of the Earth. The Moon is the only".
+
+**Broke:** nothing on the first run. To check that the test would have caught the usual bugs, I broke the model on purpose, one bug at a time, with a throwaway script:
+
+| Bug | Largest logit difference | Greedy continuation | First new tokens |
+| --- | --- | --- | --- |
+| Interleaved RoPE | 15 | Differs from token 1 | "a force that is the force that keeps the the earth in" |
+| `rope_theta` 10,000 instead of 100,000 | 7.0 | Differs from token 3 | "the force of attraction between two objects. It is the force that" |
+| `repeat` instead of `repeat_interleave` | 46 | Differs from token 1 | Gibberish |
+| No causal mask | 41 | Differs from token 1 | "is {:...} is {:...} is {:...}" |
+| RMSNorm without the fp32 upcast | 0 | Identical | The same as the correct model |
+
+- The wrong `rope_theta` is the sneakiest: the text stays fluent and plausible, and only comparing logits gives it away.
+- Interleaved RoPE passes all four RoPE unit tests. Only this test tells the layouts apart.
+- An fp32 test can't see RMSNorm's precision bug at all. Step 0.6's bf16 comparison is what covers it.
+
+**Next:** Step 1.8, export to Hugging Face format.
+
+## 2026-12-27 · Week 1, step 1.8
+
+**Goal:** export Smallfry to Hugging Face format, so Transformers, lm-eval and llama.cpp can load it.
+
+**Did:**
+
+- Copied the guide's two export tests into `tests/test_export.py`. They failed first with an import error.
+- Wrote `save_hf` in `src/smallfry/convert.py`. It builds a `LlamaConfig` from the `ModelConfig`, renames the weights back to Hugging Face's names with `lm_head.weight` sharing the embedding's tensor, and saves the model and SmolLM2-135M's tokenizer. Transformers 5 doesn't write `add_bos_token` at all, so `save_hf` adds `"add_bos_token": false` to `tokenizer_config.json` itself.
+- Wrote `scripts/export_hf.py`. It loads a checkpoint with `weights_only=True`, rebuilds the model from `checkpoint["config"]["model"]`, loads `checkpoint["model"]` and calls `save_hf`.
+- Exported SmolLM2-135M's weights through `load_from_hf` and `save_hf`. Transformers loads the folder with the output layer still tied, and its logits are bit-identical to SmolLM2-135M's. The exported tokenizer gives the same ids for "Gravity is" and adds no start token.
+- Ran `export_hf.py` on a checkpoint holding the same weights with `smollm2_135m()`'s config: `max_position_embeddings` is 2,048, and the logits are again bit-identical.
+
+**Numbers:**
+
+- `model.safetensors` is 538 MB, twice SmolLM2's 269 MB, because it's fp32 rather than bf16. It holds only one copy of the tied embedding: 272 tensors, with no `lm_head.weight`.
+- `save_hf` takes 2.2 seconds for the full model.
+- `uv run pytest -v` shows 14 passed, in 6.8 seconds. `uv run pytest -m "not slow"` runs the 9 fast tests in 1.8 seconds.
+
+**Next:** Week 2, Step 2.1, loss at initialisation. When writing `train.py`, save `asdict(cfg)` under `"config"` in each checkpoint, so `export_hf.py` can read it.
